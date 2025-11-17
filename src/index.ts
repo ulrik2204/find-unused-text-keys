@@ -10,11 +10,12 @@
  *   4) (Optional) Removes those unused keys from the JSON file if --remove is passed
  *
  * Usage:
- *   ts-node find-unused-fallback-keys.ts <path/to/fallbackTexts.json> <path/to/folder> [--remove] [--ext ".ts,.tsx,.js,.jsx"] [--ignore "node_modules,dist,.git"] [--case-sensitive=false]
+ *   ts-node find-unused-fallback-keys.ts <path/to/fallbackTexts.json> <path/to/folder> [--remove] [--ext ".ts,.tsx,.js,.jsx"] [--ignore "node_modules,dist,.git"] [--case-sensitive=false] [--ignore-prefix "prefix"]
  *
  * Examples:
  *   ts-node find-unused-fallback-keys.ts ./fallbackTexts.json ./src
  *   ts-node find-unused-fallback-keys.ts ./fallbackTexts.json ./apps/web --remove --ext ".ts,.tsx,.js,.jsx,.md" --ignore "node_modules,dist,build,.next,.git" --case-sensitive=false
+ *   ts-node find-unused-fallback-keys.ts ./fallbackTexts.json ./src --ignore-prefix "debug." --ignore-prefix "temp."
  */
 
 import * as fs from "fs";
@@ -30,12 +31,13 @@ interface Options {
   caseSensitive: boolean;
   maxFileBytes: number; // safety cap
   remove: boolean;
+  ignorePrefixes: string[]; // key prefixes to ignore
 }
 
 function parseArgs(argv: string[]): Options {
   if (argv.length < 4) {
     console.error(
-      "Usage: ts-node find-unused-fallback-keys.ts <path/to/fallbackTexts.json> <path/to/folder> [--remove] [--ext \".ts,.tsx,.js,.jsx\"] [--ignore \"node_modules,dist,.git\"] [--case-sensitive=false]"
+      "Usage: ts-node find-unused-fallback-keys.ts <path/to/fallbackTexts.json> <path/to/folder> [--remove] [--ext \".ts,.tsx,.js,.jsx\"] [--ignore \"node_modules,dist,.git\"] [--case-sensitive=false] [--ignore-prefix \"prefix\"]"
     );
     process.exit(1);
   }
@@ -44,18 +46,20 @@ function parseArgs(argv: string[]): Options {
   const rootDir = path.resolve(argv[3]);
 
   const defaults = {
-    exts: [".ts", ".tsx", ".js", ".jsx"],
-    ignoreDirs: ["node_modules", ".git", "dist", "build", ".next", "out"],
+    exts: ['.ts', '.tsx', '.js', '.jsx'],
+    ignoreDirs: ['node_modules', '.git', 'dist', 'build', '.next', 'out'],
     caseSensitive: true,
     maxFileBytes: 2 * 1024 * 1024, // 2MB
     remove: false,
-  } satisfies Omit<Options, "jsonPath" | "rootDir">;
+    ignorePrefixes: [],
+  } satisfies Omit<Options, 'jsonPath' | 'rootDir'>;
 
   let exts = defaults.exts;
   let ignoreDirs = defaults.ignoreDirs;
   let caseSensitive: boolean = defaults.caseSensitive;
   let maxFileBytes = defaults.maxFileBytes;
   let remove: boolean = defaults.remove;
+  let ignorePrefixes: string[] = defaults.ignorePrefixes;
 
   for (let i = 4; i < argv.length; i++) {
     const [flag, rawValue] = argv[i].split("=");
@@ -76,7 +80,11 @@ function parseArgs(argv: string[]): Options {
       case "--max-bytes":
         if (value) maxFileBytes = Number(value) || maxFileBytes;
         break;
-      case "--remove":
+      case '--ignore-prefix':
+        if (!value) break;
+        ignorePrefixes.push(value);
+        break;
+      case '--remove':
         remove = true;
         break;
       default:
@@ -84,7 +92,7 @@ function parseArgs(argv: string[]): Options {
     }
   }
 
-  return { jsonPath, rootDir, exts, ignoreDirs, caseSensitive, maxFileBytes, remove };
+  return { jsonPath, rootDir, exts, ignoreDirs, caseSensitive, maxFileBytes, remove, ignorePrefixes };
 }
 
 // -------------------- FILE UTILS --------------------
@@ -155,9 +163,22 @@ async function main() {
   }
 
   // Ensure it's a map of key -> string
-  const keys = Object.keys(obj).filter((k) => typeof (obj as any)[k] === "string");
+  let keys = Object.keys(obj).filter((k) => typeof (obj as any)[k] === "string");
+  
+  // Filter out keys with ignored prefixes
+  if (opts.ignorePrefixes.length > 0) {
+    const originalCount = keys.length;
+    keys = keys.filter((key) => 
+      !opts.ignorePrefixes.some((prefix) => key.startsWith(prefix))
+    );
+    const filteredCount = originalCount - keys.length;
+    if (filteredCount > 0) {
+      console.log(`Filtered out ${filteredCount} keys with ignored prefixes: ${opts.ignorePrefixes.join(', ')}`);
+    }
+  }
+  
   if (keys.length === 0) {
-    console.warn("No string values found in the provided JSON. Nothing to do.");
+    console.warn("No string values found in the provided JSON (after filtering). Nothing to do.");
     process.exit(0);
   }
 
@@ -221,6 +242,9 @@ async function main() {
   console.log(`Ignored dirs:   ${opts.ignoreDirs.join(", ")}`);
   console.log(`Case-sensitive: ${opts.caseSensitive}`);
   console.log(`Files scanned:  ${scannedFiles}`);
+  if (opts.ignorePrefixes.length > 0) {
+    console.log(`Ignored prefixes: ${opts.ignorePrefixes.join(", ")}`);
+  }
 
   if (unused.length === 0) {
     console.log("\n🎉 No unused keys found. Nice!");
