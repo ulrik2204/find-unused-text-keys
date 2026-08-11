@@ -1,5 +1,8 @@
 #!/usr/bin/env node
 
+import { sortTextKeys } from './sort-text-keys';
+import { hasTwoLetterPrefix } from './text-key-prefixes';
+
 /**
  * find-unused-fallback-keys.ts
  *
@@ -10,12 +13,12 @@
  *   4) (Optional) Removes those unused keys from the JSON file if --remove is passed
  *
  * Usage:
- *   ts-node find-unused-fallback-keys.ts <path/to/fallbackTexts.json> <path/to/folder> [--remove] [--ext ".ts,.tsx,.js,.jsx"] [--ignore "node_modules,dist,.git"] [--case-sensitive=false] [--ignore-prefix "prefix"]
+ *   ts-node find-unused-fallback-keys.ts <path/to/fallbackTexts.json> <path/to/folder> [--remove] [--ext ".ts,.tsx,.js,.jsx"] [--ignore "node_modules,dist,.git"] [--case-sensitive=false] [--ignore-prefix "prefix"] [--ignore-two-letter-prefixes]
  *
  * Examples:
  *   ts-node find-unused-fallback-keys.ts ./fallbackTexts.json ./src
  *   ts-node find-unused-fallback-keys.ts ./fallbackTexts.json ./apps/web --remove --ext ".ts,.tsx,.js,.jsx,.md" --ignore "node_modules,dist,build,.next,.git" --case-sensitive=false
- *   ts-node find-unused-fallback-keys.ts ./fallbackTexts.json ./src --ignore-prefix "debug." --ignore-prefix "temp."
+ *   ts-node find-unused-fallback-keys.ts ./fallbackTexts.json ./src --ignore-two-letter-prefixes
  */
 
 import * as fs from "fs";
@@ -32,12 +35,13 @@ interface Options {
   maxFileBytes: number; // safety cap
   remove: boolean;
   ignorePrefixes: string[]; // key prefixes to ignore
+  ignoreTwoLetterPrefixes: boolean;
 }
 
 function parseArgs(argv: string[]): Options {
   if (argv.length < 4) {
     console.error(
-      "Usage: ts-node find-unused-fallback-keys.ts <path/to/fallbackTexts.json> <path/to/folder> [--remove] [--ext \".ts,.tsx,.js,.jsx\"] [--ignore \"node_modules,dist,.git\"] [--case-sensitive=false] [--ignore-prefix \"prefix\"]"
+      "Usage: find-unused-text-keys <path/to/texts.json> <path/to/folder> [--remove] [--ext \".ts,.tsx,.js,.jsx\"] [--ignore \"node_modules,dist,.git\"] [--case-sensitive=false] [--ignore-prefix \"prefix\"] [--ignore-two-letter-prefixes]"
     );
     process.exit(1);
   }
@@ -52,6 +56,7 @@ function parseArgs(argv: string[]): Options {
     maxFileBytes: 2 * 1024 * 1024, // 2MB
     remove: false,
     ignorePrefixes: [],
+    ignoreTwoLetterPrefixes: false,
   } satisfies Omit<Options, 'jsonPath' | 'rootDir'>;
 
   let exts = defaults.exts;
@@ -60,6 +65,7 @@ function parseArgs(argv: string[]): Options {
   let maxFileBytes = defaults.maxFileBytes;
   let remove: boolean = defaults.remove;
   let ignorePrefixes: string[] = defaults.ignorePrefixes;
+  let ignoreTwoLetterPrefixes: boolean = defaults.ignoreTwoLetterPrefixes;
 
   for (let i = 4; i < argv.length; i++) {
     const [flag, rawValue] = argv[i].split("=");
@@ -84,6 +90,10 @@ function parseArgs(argv: string[]): Options {
         if (!value) break;
         ignorePrefixes.push(value);
         break;
+      case '--ignore-two-letter-prefixes':
+      case '--ignore-country-prefixes':
+        ignoreTwoLetterPrefixes = true;
+        break;
       case '--remove':
         remove = true;
         break;
@@ -92,7 +102,17 @@ function parseArgs(argv: string[]): Options {
     }
   }
 
-  return { jsonPath, rootDir, exts, ignoreDirs, caseSensitive, maxFileBytes, remove, ignorePrefixes };
+  return {
+    jsonPath,
+    rootDir,
+    exts,
+    ignoreDirs,
+    caseSensitive,
+    maxFileBytes,
+    remove,
+    ignorePrefixes,
+    ignoreTwoLetterPrefixes,
+  };
 }
 
 // -------------------- FILE UTILS --------------------
@@ -141,6 +161,16 @@ function buildKeyPatterns(key: string, caseSensitive: boolean): RegExp[] {
 
 // -------------------- MAIN LOGIC --------------------
 async function main() {
+  if (process.argv[2] === 'sort') {
+    const inputPath = process.argv[3];
+    if (!inputPath) {
+      throw new Error('Usage: find-unused-text-keys sort <path-to-texts.json>');
+    }
+
+    await sortTextKeys(inputPath);
+    return;
+  }
+
   const opts = parseArgs(process.argv);
 
   // 1) Load JSON and extract keys
@@ -166,14 +196,18 @@ async function main() {
   let keys = Object.keys(obj).filter((k) => typeof (obj as any)[k] === "string");
   
   // Filter out keys with ignored prefixes
-  if (opts.ignorePrefixes.length > 0) {
+  if (opts.ignorePrefixes.length > 0 || opts.ignoreTwoLetterPrefixes) {
     const originalCount = keys.length;
-    keys = keys.filter((key) => 
-      !opts.ignorePrefixes.some((prefix) => key.startsWith(prefix))
+    keys = keys.filter(
+      (key) =>
+        !opts.ignorePrefixes.some((prefix) => key.startsWith(prefix)) &&
+        !(opts.ignoreTwoLetterPrefixes && hasTwoLetterPrefix(key)),
     );
     const filteredCount = originalCount - keys.length;
     if (filteredCount > 0) {
-      console.log(`Filtered out ${filteredCount} keys with ignored prefixes: ${opts.ignorePrefixes.join(', ')}`);
+      const ignoredPrefixDescriptions = [...opts.ignorePrefixes];
+      if (opts.ignoreTwoLetterPrefixes) ignoredPrefixDescriptions.push('two-letter prefixes');
+      console.log(`Filtered out ${filteredCount} keys with ignored prefixes: ${ignoredPrefixDescriptions.join(', ')}`);
     }
   }
   
@@ -242,8 +276,10 @@ async function main() {
   console.log(`Ignored dirs:   ${opts.ignoreDirs.join(", ")}`);
   console.log(`Case-sensitive: ${opts.caseSensitive}`);
   console.log(`Files scanned:  ${scannedFiles}`);
-  if (opts.ignorePrefixes.length > 0) {
-    console.log(`Ignored prefixes: ${opts.ignorePrefixes.join(", ")}`);
+  if (opts.ignorePrefixes.length > 0 || opts.ignoreTwoLetterPrefixes) {
+    const ignoredPrefixDescriptions = [...opts.ignorePrefixes];
+    if (opts.ignoreTwoLetterPrefixes) ignoredPrefixDescriptions.push('two-letter prefixes');
+    console.log(`Ignored prefixes: ${ignoredPrefixDescriptions.join(", ")}`);
   }
 
   if (unused.length === 0) {

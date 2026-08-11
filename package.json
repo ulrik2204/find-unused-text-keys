@@ -1,7 +1,7 @@
 {
   "name": "find-unused-text-keys",
   "version": "1.1.1",
-  "description": "Goes through your json text key-value file and your repo to find unused text keys.",
+  "description": "CLI tools for finding and sorting JSON text keys.",
   "repository": {
     "type": "git",
     "url": "yes"
@@ -14,6 +14,7 @@
   ],
   "scripts": {
     "build": "tsc",
+    "sort": "node dist/index.js sort",
     "prepare": "npm run build"
   },
   "license": "ISC",
