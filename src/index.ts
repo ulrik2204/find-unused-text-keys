@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { mergeTextKeys } from './merge-text-keys';
 import { sortTextKeys } from './sort-text-keys';
 import { hasTwoLetterPrefix } from './text-key-prefixes';
 
@@ -168,6 +169,20 @@ async function main() {
     }
 
     await sortTextKeys(inputPath);
+    return;
+  }
+
+  if (process.argv[2] === 'merge') {
+    const preferredPath = process.argv[3];
+    const oldPath = process.argv[4];
+    if (!preferredPath || !oldPath) {
+      throw new Error('Usage: find-unused-text-keys merge <preferred-texts.json> <old-texts.json> [--sort]');
+    }
+
+    await mergeTextKeys(preferredPath, oldPath);
+    if (process.argv.slice(5).includes('--sort')) {
+      await sortTextKeys(oldPath);
+    }
     return;
   }
 
