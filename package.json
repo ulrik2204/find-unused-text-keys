@@ -1,6 +1,6 @@
 {
   "name": "find-unused-text-keys",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "CLI tools for finding and sorting JSON text keys.",
   "repository": {
     "type": "git",

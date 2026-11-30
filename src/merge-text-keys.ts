@@ -7,6 +7,11 @@ export async function mergeTextKeys(preferredPath: string, oldPath: string): Pro
   const preferred = JSON.parse(await readFile(resolvedPreferredPath, 'utf8')) as Record<string, unknown>;
   const old = JSON.parse(await readFile(resolvedOldPath, 'utf8')) as Record<string, unknown>;
 
-  const merged = { ...old, ...preferred };
+  const merged = Object.fromEntries(
+    Object.entries(old).map(([key, value]) => [
+      key,
+      Object.prototype.hasOwnProperty.call(preferred, key) ? preferred[key] : value,
+    ]),
+  );
   await writeFile(resolvedOldPath, `${JSON.stringify(merged, null, 2)}\n`);
 }
